@@ -22,7 +22,7 @@
     "e2e": "node scripts/e2e/server-sync.mjs"
   },
   "dependencies": {
-    "mindoodb": ">=0.0.92 <0.1.0",
+    "mindoodb": "^0.3.4",
     "ws": "^8.18.0"
   },
   "devDependencies": {

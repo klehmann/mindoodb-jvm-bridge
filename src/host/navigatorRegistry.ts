@@ -1,24 +1,26 @@
-import { SelectedOnly } from "mindoodb";
 import { BridgeError, ErrorCodes } from "../protocol";
 import { projectViewEntry, type ViewEntryDTO } from "./projections";
 import type { EphemeralView } from "./dispatcher";
 
-/** A core VirtualViewNavigator (structurally typed to avoid deep generics). */
+/**
+ * A core VirtualViewNavigator (structurally typed to avoid deep generics).
+ * Moves are asynchronous since MindooDB 0.3.4 (a view may live in SQLite).
+ */
 export interface CoreNavigator {
-  getCurrentEntry(): unknown;
-  gotoFirst(): boolean;
-  gotoLast(): boolean;
-  gotoNext(): boolean;
-  gotoPrev(): boolean;
-  gotoParent(): boolean;
-  gotoFirstChild(): boolean;
+  getCurrentEntry(): Promise<unknown>;
+  gotoFirst(): Promise<boolean>;
+  gotoLast(): Promise<boolean>;
+  gotoNext(): Promise<boolean>;
+  gotoPrev(): Promise<boolean>;
+  gotoParent(): Promise<boolean>;
+  gotoFirstChild(): Promise<boolean>;
   expandAll(): unknown;
   collapseAll(): unknown;
   expandToLevel(level: number): unknown;
-  gotoNextSibling(): boolean;
-  gotoPrevSibling(): boolean;
-  gotoLastChild(): boolean;
-  gotoPos(posStr: string): boolean;
+  gotoNextSibling(): Promise<boolean>;
+  gotoPrevSibling(): Promise<boolean>;
+  gotoLastChild(): Promise<boolean>;
+  gotoPos(posStr: string): Promise<boolean>;
   expandPos(posStr: string): unknown;
   collapsePos(posStr: string): unknown;
   select(origin: string, docId: string, selectParentCategories?: boolean): unknown;
@@ -29,8 +31,7 @@ export interface CoreNavigator {
   expand(origin: string, docId: string): unknown;
   collapse(origin: string, docId: string): unknown;
   isExpanded(entry: unknown): boolean;
-  entriesForward(selectedOnly?: unknown): AsyncGenerator<unknown>;
-  entriesBackward(selectedOnly?: unknown): AsyncGenerator<unknown>;
+  readEntries(options: { count: number; backwards?: boolean; selectedOnly?: boolean; includeCurrent?: boolean }): Promise<unknown[]>;
 }
 
 interface NavigatorEntry {
@@ -93,8 +94,8 @@ export class NavigatorRegistry {
     for (const id of [...this.navigators.keys()]) this.dispose(id);
   }
 
-  private projectCurrent(nav: CoreNavigator): ViewEntryDTO | null {
-    const current = nav.getCurrentEntry();
+  private async projectCurrent(nav: CoreNavigator): Promise<ViewEntryDTO | null> {
+    const current = await nav.getCurrentEntry();
     if (!current) return null;
     return projectViewEntry(current as never, nav.isExpanded(current));
   }
@@ -106,17 +107,17 @@ export class NavigatorRegistry {
       case "getCurrentEntry":
         return this.projectCurrent(nav);
       case "gotoFirst":
-        return nav.gotoFirst() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoFirst()) ? this.projectCurrent(nav) : null;
       case "gotoLast":
-        return nav.gotoLast() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoLast()) ? this.projectCurrent(nav) : null;
       case "gotoNext":
-        return nav.gotoNext() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoNext()) ? this.projectCurrent(nav) : null;
       case "gotoPrev":
-        return nav.gotoPrev() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoPrev()) ? this.projectCurrent(nav) : null;
       case "gotoParent":
-        return nav.gotoParent() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoParent()) ? this.projectCurrent(nav) : null;
       case "gotoFirstChild":
-        return nav.gotoFirstChild() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoFirstChild()) ? this.projectCurrent(nav) : null;
       case "expandAll":
         nav.expandAll();
         return { ok: true };
@@ -133,13 +134,13 @@ export class NavigatorRegistry {
         nav.collapse(String(args[0]), String(args[1]));
         return { ok: true };
       case "gotoNextSibling":
-        return nav.gotoNextSibling() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoNextSibling()) ? this.projectCurrent(nav) : null;
       case "gotoPrevSibling":
-        return nav.gotoPrevSibling() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoPrevSibling()) ? this.projectCurrent(nav) : null;
       case "gotoLastChild":
-        return nav.gotoLastChild() ? this.projectCurrent(nav) : null;
+        return (await nav.gotoLastChild()) ? this.projectCurrent(nav) : null;
       case "gotoPos":
-        return nav.gotoPos(String(args[0])) ? this.projectCurrent(nav) : null;
+        return (await nav.gotoPos(String(args[0]))) ? this.projectCurrent(nav) : null;
       case "expandPos":
         nav.expandPos(String(args[0]));
         return { ok: true };
@@ -164,30 +165,27 @@ export class NavigatorRegistry {
         await this.refresh(id);
         return { ok: true };
       case "readSelected":
-        return this.read(nav, "entriesForward", Number(args[0] ?? 100), Number(args[1] ?? 0), "selected");
+        return this.read(nav, false, Number(args[0] ?? 100), Number(args[1] ?? 0), true);
       case "readForward":
-        return this.read(nav, "entriesForward", Number(args[0] ?? 100), Number(args[1] ?? 0));
+        return this.read(nav, false, Number(args[0] ?? 100), Number(args[1] ?? 0));
       case "readBackward":
-        return this.read(nav, "entriesBackward", Number(args[0] ?? 100), Number(args[1] ?? 0));
+        return this.read(nav, true, Number(args[0] ?? 100), Number(args[1] ?? 0));
       default:
         throw new BridgeError(ErrorCodes.BadRequest, `Unsupported navigator method: ${method}`);
     }
   }
 
+  /** `limit` entries from the first (or last) one on, after skipping `offset`: one readEntries call. */
   private async read(
     nav: CoreNavigator,
-    generator: "entriesForward" | "entriesBackward",
+    backwards: boolean,
     limit: number,
     offset: number,
-    selectedOnly?: "selected",
+    selectedOnly = false,
   ): Promise<ViewEntryDTO[]> {
-    const out: ViewEntryDTO[] = [];
-    let index = 0;
-    for await (const entry of nav[generator](selectedOnly ? SelectedOnly.YES : undefined)) {
-      if (index++ < offset) continue;
-      out.push(projectViewEntry(entry as never, nav.isExpanded(entry)));
-      if (out.length >= limit) break;
-    }
-    return out;
+    const count = Math.max(0, limit) + Math.max(0, offset);
+    if (count === 0 || !(await (backwards ? nav.gotoLast() : nav.gotoFirst()))) return [];
+    const entries = await nav.readEntries({ count, backwards, selectedOnly, includeCurrent: true });
+    return entries.slice(Math.max(0, offset)).map((entry) => projectViewEntry(entry as never, nav.isExpanded(entry)));
   }
 }
