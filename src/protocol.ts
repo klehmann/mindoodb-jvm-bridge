@@ -165,6 +165,7 @@ export const Methods = {
 
   query: "db.query",
   aggregate: "db.aggregate",
+  queryAcross: "db.queryAcross",
   liveQueryStart: "db.liveQuery.start",
   liveQueryStop: "db.liveQuery.stop",
 

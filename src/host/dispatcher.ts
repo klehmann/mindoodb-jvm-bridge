@@ -17,6 +17,7 @@ import {
   type MindooTextCursorPosition,
   type PrivateUserId,
 } from "mindoodb";
+import * as mindoodbModule from "mindoodb";
 import { BridgeError, ErrorCodes, Methods } from "../protocol";
 import type { DatabaseMode, SessionEnv } from "../sessionEnv";
 import type { DatabaseSyncResult, SyncDirection, SyncLoop } from "../syncLoop";
@@ -214,6 +215,33 @@ export class Dispatcher {
           throw new BridgeError(ErrorCodes.BadRequest, "Aggregation is not available on this database (needs a newer mindoodb)");
         }
         return toPlainJson(await db.aggregate(p.request, p.options));
+      }
+
+      case Methods.queryAcross: {
+        // queryAcross exists in mindoodb releases after 0.3.5: looked up, not imported, so older ones still load.
+        const queryAcross = (mindoodbModule as unknown as {
+          queryAcross?: (sources: unknown[], query: unknown, options?: unknown) => Promise<unknown>;
+        }).queryAcross;
+        if (typeof queryAcross !== "function") {
+          throw new BridgeError(ErrorCodes.BadRequest, "Queries across databases are not available (needs a newer mindoodb)");
+        }
+        const sources = p.sources as QuerySourceParam[] | undefined;
+        if (!Array.isArray(sources) || sources.length === 0) {
+          throw new BridgeError(ErrorCodes.BadRequest, "sources must list at least one database");
+        }
+        return toPlainJson(
+          await queryAcross(
+            sources.map((s) => ({
+              db: this.db(s.db),
+              ...(s.filter !== undefined ? { filter: s.filter } : {}),
+              ...(s.idPrefix !== undefined ? { idPrefix: s.idPrefix } : {}),
+              ...(s.text !== undefined ? { text: s.text } : {}),
+              origin: s.origin ?? s.db,
+            })),
+            p.query ?? {},
+            p.options,
+          ),
+        );
       }
 
       case Methods.liveQueryStart:
@@ -668,6 +696,16 @@ export class Dispatcher {
     this.syncLoop.start();
     return { ok: true, serverUrl, pushed };
   }
+}
+
+/** One source of a query across databases (`db.queryAcross`). */
+interface QuerySourceParam {
+  db: string;
+  filter?: unknown;
+  idPrefix?: string | string[];
+  text?: unknown;
+  /** Name of the source in the rows; defaults to the database id. */
+  origin?: string;
 }
 
 /** One source of a multi-database view (`view.openNavigator` with `sources`). */
