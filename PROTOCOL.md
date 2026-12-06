@@ -244,6 +244,15 @@ resolves it to the session's database, also in nested includes.
 `db` builds a view across several databases (`queryViewAcross`); a subscribed
 navigator follows changes in all of them.
 
+`db.aggregate` (`{ db, request, options? }`): facets and totals per group of the
+matching documents, like `GROUP BY` (MindooDB `db.aggregate()`). `request` is a
+`MindooAggregateRequest`: `filter` (expression AST or formula text), `text`,
+`idPrefix`, `groupBy` (field names; a list value groups per distinct element),
+`totals` (`{ <name>: { op: "sum"|"avg"|"min"|"max"|"count", field } }`),
+`orderBy` (`"key"`|`"count"`), `direction`, `limit`. Returns
+`{ groups: [{ key, count, totals }], total, coverage }`. Query errors →
+`BadRequest`.
+
 Full-text: `fulltext.getSetup`, `fulltext.setSetup`. Full-text search is a
 `text` clause on `db.query` (adds `textScore` per row).
 
