@@ -206,6 +206,16 @@ export class Dispatcher {
       case Methods.query:
         return toPlainJson(await this.requireQuery(p.db as string)(this.resolveIncludes(p.query), p.options));
 
+      case Methods.aggregate: {
+        const db = this.db(p.db as string) as unknown as {
+          aggregate?: (request: unknown, options?: unknown) => Promise<unknown>;
+        };
+        if (typeof db.aggregate !== "function") {
+          throw new BridgeError(ErrorCodes.BadRequest, "Aggregation is not available on this database (needs a newer mindoodb)");
+        }
+        return toPlainJson(await db.aggregate(p.request, p.options));
+      }
+
       case Methods.liveQueryStart:
         this.liveReg.startQuery(p.subscriptionId as string, p.db as string, this.resolveIncludes(p.query), p.options);
         return { ok: true };

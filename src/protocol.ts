@@ -164,6 +164,7 @@ export const Methods = {
   docGetAtRevision: "documents.getAtRevision",
 
   query: "db.query",
+  aggregate: "db.aggregate",
   liveQueryStart: "db.liveQuery.start",
   liveQueryStop: "db.liveQuery.stop",
 
