@@ -253,6 +253,15 @@ matching documents, like `GROUP BY` (MindooDB `db.aggregate()`). `request` is a
 `{ groups: [{ key, count, totals }], total, coverage }`. Query errors →
 `BadRequest`.
 
+`db.queryAcross` (`{ sources, query, options? }`): one ad-hoc query over several
+databases of the session (MindooDB `queryAcross()`): the rows of all sources in one
+order, counted and paged together. `sources` is a list of `{ db, filter?, idPrefix?,
+text?, origin? }` (per-source overrides of the query's filter, id prefix and text
+clause); each row carries `origin` (default: the database id). `query` is a
+`MindooQuery` without `include`; `after`/`nextCursor` page across all sources. Rows
+with equal sort values are ordered by document id, then origin. Query errors →
+`BadRequest`.
+
 Full-text: `fulltext.getSetup`, `fulltext.setSetup`. Full-text search is a
 `text` clause on `db.query` (adds `textScore` per row).
 
